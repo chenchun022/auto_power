@@ -58,6 +58,36 @@
             .usage-ac-item.active {
                 @apply bg-primary/5 text-primary;
             }
+            .project-item {
+                @apply w-full rounded-lg border border-gray-200 bg-white px-3 py-3 text-left transition hover:border-primary hover:bg-primary/5;
+            }
+            .project-item-active {
+                @apply border-primary bg-primary/5;
+            }
+            .drag-ghost {
+                @apply opacity-40;
+            }
+            .drop-target {
+                @apply border-primary bg-primary/10;
+            }
+            .drag-placeholder {
+                position: fixed;
+                z-index: 100;
+                pointer-events: none;
+                border-radius: 0.5rem;
+                box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+                background: #ffffff;
+                border: 1px solid #165DFF;
+                color: #1D2129;
+                font-size: 0.8125rem;
+                line-height: 1.25rem;
+                padding: 0.5rem 0.75rem;
+                max-width: 260px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                cursor: grabbing;
+            }
         }
     </style>
 </head>
@@ -171,10 +201,21 @@
                     <div class="flex items-center justify-between">
                         <div>
                             <h2 class="text-base font-semibold">项目库</h2>
-                            <p class="text-xs text-gray-500">自动保存草稿，支持复制另存</p>
+                            <p class="text-xs text-gray-500">支持分组、拖拽归类、右键移动</p>
                         </div>
-                        <button id="create-project-btn" class="icon-btn" title="新建项目">
-                            <i class="fa fa-plus"></i>
+                        <div class="flex items-center gap-2">
+                            <button id="create-project-btn" class="icon-btn" title="新建项目">
+                                <i class="fa fa-plus"></i>
+                            </button>
+                            <button id="create-group-btn" class="icon-btn" title="新建分组">
+                                <i class="fa fa-folder-o"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div id="group-create-row" class="mt-3 hidden gap-2">
+                        <input id="group-create-input" class="input-base" placeholder="分组名称，回车确认" maxlength="50">
+                        <button id="group-create-cancel" class="icon-btn shrink-0" title="取消新建分组">
+                            <i class="fa fa-times"></i>
                         </button>
                     </div>
                     <div class="mt-4 space-y-3">
@@ -281,7 +322,7 @@
     </main>
 
     <template id="project-item-template">
-        <button class="w-full rounded-lg border border-gray-200 bg-white px-3 py-3 text-left transition hover:border-primary hover:bg-primary/5">
+        <button class="project-item">
             <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
                     <div class="truncate text-sm font-medium text-gray-800" data-role="name"></div>
@@ -290,6 +331,37 @@
                 <i class="fa fa-angle-right text-gray-400"></i>
             </div>
         </button>
+    </template>
+
+    <template id="project-group-template">
+        <div class="rounded-lg border border-gray-200 bg-gray-50/60" data-role="group-box">
+            <div class="flex items-center gap-1 px-2 py-1.5" data-role="group-header">
+                <button class="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-1 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 transition hover:text-primary" data-role="toggle">
+                    <i class="fa fa-folder-o w-3.5 text-gray-400" data-role="toggle-icon"></i>
+                    <span class="truncate" data-role="name"></span>
+                    <span class="shrink-0 rounded-full bg-gray-200 px-1.5 py-0.5 text-[10px] font-medium text-gray-600" data-role="count"></span>
+                </button>
+                <button class="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 transition hover:text-primary" data-role="rename" title="重命名分组">
+                    <i class="fa fa-pencil text-xs"></i>
+                </button>
+                <button class="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 transition hover:text-red-500" data-role="remove" title="删除分组">
+                    <i class="fa fa-trash text-xs"></i>
+                </button>
+            </div>
+            <div class="space-y-2 px-2 pb-2" data-role="items"></div>
+        </div>
+    </template>
+
+    <!-- "未分组"区域：无分组项目的落点，也可作为拖出分组的去处 -->
+    <template id="ungrouped-template">
+        <div class="rounded-lg border border-dashed border-gray-200" data-role="group-box">
+            <div class="flex items-center gap-2 px-3 py-1.5">
+                <i class="fa fa-inbox w-3.5 text-gray-400"></i>
+                <span class="text-xs font-semibold uppercase tracking-wide text-gray-500">未分组</span>
+                <span class="rounded-full bg-gray-200 px-1.5 py-0.5 text-[10px] font-medium text-gray-600" data-role="count"></span>
+            </div>
+            <div class="space-y-2 px-2 pb-2" data-role="items"></div>
+        </div>
     </template>
 
     <template id="setting-panel-template">
@@ -303,8 +375,8 @@
         </section>
     </template>
 
-    <!-- 项目右键菜单 -->
-    <div id="project-context-menu" class="fixed z-50 hidden w-44 overflow-hidden rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+    <!-- 项目右键菜单（不用 overflow-hidden：会裁掉向右弹出的"移动至分组"子菜单） -->
+    <div id="project-context-menu" class="fixed z-50 hidden w-52 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
         <button data-menu-action="set-template" class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-100">
             <i class="fa fa-file-text-o w-4 text-gray-400"></i>
             <span data-role="template-label">设为模板</span>
@@ -317,6 +389,16 @@
             <i class="fa fa-save w-4 text-gray-400"></i>
             <span>保存</span>
         </button>
+        <div class="relative" data-role="move-wrapper">
+            <button data-menu-action="move" class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-100">
+                <span class="flex items-center gap-2">
+                    <i class="fa fa-folder-open-o w-4 text-gray-400"></i>
+                    <span>移动至分组</span>
+                </span>
+                <i class="fa fa-angle-right text-xs text-gray-400"></i>
+            </button>
+            <div data-role="move-submenu" class="absolute left-full top-0 z-10 hidden max-h-64 w-44 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg"></div>
+        </div>
         <div class="my-1 border-t border-gray-100"></div>
         <button data-menu-action="delete" class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50">
             <i class="fa fa-trash w-4"></i>
@@ -611,6 +693,8 @@
             currentView: 'load-calculator',
             configs: { categories: [] },
             projects: [],
+            projectGroups: [],
+            collapsedGroups: {},
             activeProject: null,
             autoSaveTimer: null,
             rebalanceTimer: null,
@@ -1068,44 +1152,294 @@
         function renderProjects() {
             closeProjectContextMenu();
             projectListEl.innerHTML = '';
-            const template = document.getElementById('project-item-template');
+            const itemTemplate = document.getElementById('project-item-template');
+            const groupTemplate = document.getElementById('project-group-template');
+            const ungroupedTemplate = document.getElementById('ungrouped-template');
+
+            const projectsByGroup = {};
             state.projects.forEach((project) => {
-                const fragment = template.content.cloneNode(true);
+                const key = project.group_id || '';
+                (projectsByGroup[key] = projectsByGroup[key] || []).push(project);
+            });
+
+            function renderProjectItem(project) {
+                const fragment = itemTemplate.content.cloneNode(true);
                 const button = fragment.querySelector('button');
                 fragment.querySelector('[data-role="name"]').textContent = project.is_template ? `⭐ ${project.name}` : project.name;
                 fragment.querySelector('[data-role="time"]').textContent = `更新于 ${project.updated_at}`;
                 if (state.activeProject && state.activeProject.id === project.id) {
-                    button.classList.add('border-primary', 'bg-primary/5');
+                    button.classList.add('project-item-active');
                 }
                 button.addEventListener('click', () => loadProject(project.id));
-                // 右键菜单：设为模板 / 复制副本 / 保存 / 删除
+                // 右键菜单：设为模板 / 复制副本 / 保存 / 移动至分组 / 删除
                 button.addEventListener('contextmenu', (event) => {
                     event.preventDefault();
                     openProjectContextMenu(event, project);
                 });
+                // 指针拖拽（pointerdown + 移动阈值触发）：不依赖 HTML5 DnD，
+                // 内嵌 WebView 等环境不可靠的问题一并规避
+                button.addEventListener('pointerdown', (event) => {
+                    if (event.button !== 0) {
+                        return; // 只响应左键，右键留给菜单
+                    }
+                    beginPointerDrag(event, button, project);
+                });
+                return fragment;
+            }
+
+            // ===== 指针拖拽 =====
+            // 与 click 的区分：移动超过 5px 才视为拖拽；未超过则放行原生 click
+            let dragState = null;
+
+            function beginPointerDrag(event, element, project) {
+                if (dragState) {
+                    return;
+                }
+                dragState = {
+                    projectId: project.id,
+                    projectName: project.is_template ? `⭐ ${project.name}` : project.name,
+                    element,
+                    startX: event.clientX,
+                    startY: event.clientY,
+                    pointerId: event.pointerId,
+                    moved: false,
+                    placeholder: null,
+                    hoveringBox: null
+                };
+                // pointermove/up 在按钮上触发时按钮自身会捕获，用全局监听兜底所有移动
+                window.addEventListener('pointermove', onPointerDragMove, { passive: false });
+                window.addEventListener('pointerup', onPointerDragEnd);
+                window.addEventListener('pointercancel', onPointerDragEnd);
+            }
+
+            function boxesUnderDrag() {
+                return Array.from(projectListEl.querySelectorAll('[data-role="group-box"]'));
+            }
+
+            function onPointerDragMove(event) {
+                if (!dragState || event.pointerId !== dragState.pointerId) {
+                    return;
+                }
+                const dx = event.clientX - dragState.startX;
+                const dy = event.clientY - dragState.startY;
+                if (!dragState.moved) {
+                    if (Math.hypot(dx, dy) < 5) {
+                        return;
+                    }
+                    dragState.moved = true;
+                    // 创建跟随鼠标的占位卡片
+                    const placeholder = document.createElement('div');
+                    placeholder.className = 'drag-placeholder';
+                    placeholder.textContent = dragState.projectName;
+                    document.body.appendChild(placeholder);
+                    dragState.placeholder = placeholder;
+                    dragState.element.classList.add('drag-ghost');
+                    dragState.element.setPointerCapture?.(dragState.pointerId);
+                }
+                event.preventDefault();
+                dragState.placeholder.style.left = `${event.clientX + 10}px`;
+                dragState.placeholder.style.top = `${event.clientY + 10}px`;
+                // 命中检测：占位卡片指针事件穿透，直接用 elementFromPoint 找分组框
+                dragState.placeholder.style.pointerEvents = 'none';
+                const hit = document.elementFromPoint(event.clientX, event.clientY);
+                const box = hit?.closest?.('[data-role="group-box"]');
+                boxesUnderDrag().forEach((el) => {
+                    el.classList.toggle('drop-target', el === box);
+                });
+                dragState.hoveringBox = box || null;
+            }
+
+            function onPointerDragEnd(event) {
+                if (!dragState || (event.pointerId !== undefined && event.pointerId !== dragState.pointerId)) {
+                    return;
+                }
+                const { projectId, moved, placeholder, element, hoveringBox } = dragState;
+                window.removeEventListener('pointermove', onPointerDragMove);
+                window.removeEventListener('pointerup', onPointerDragEnd);
+                window.removeEventListener('pointercancel', onPointerDragEnd);
+                dragState = null;
+                element.releasePointerCapture?.(event.pointerId);
+                element.classList.remove('drag-ghost');
+                placeholder?.remove();
+                document.querySelectorAll('.drop-target').forEach((el) => el.classList.remove('drop-target'));
+                if (!moved) {
+                    return; // 没有真正拖动，让原生 click 正常触发（加载项目）
+                }
+                if (hoveringBox) {
+                    const groupId = hoveringBox.dataset.groupId || '';
+                    // 若已在该分组则跳过请求
+                    const project = state.projects.find((item) => item.id === projectId);
+                    if (project && (project.group_id || '') === groupId) {
+                        return;
+                    }
+                    moveProjectToGroup(projectId, groupId).catch((error) => setSaveStatus(error.message, 'error'));
+                }
+            }
+
+            // 指针拖拽的命中检测依赖 [data-role="group-box"]，无需额外 drop 绑定
+
+            state.projectGroups.forEach((group) => {
+                const groupProjects = projectsByGroup[group.id] || [];
+                const fragment = groupTemplate.content.cloneNode(true);
+                const box = fragment.querySelector('[data-role="group-box"]');
+                fragment.querySelector('[data-role="name"]').textContent = group.name;
+                fragment.querySelector('[data-role="count"]').textContent = groupProjects.length;
+                const itemsHost = fragment.querySelector('[data-role="items"]');
+                const collapsed = Boolean(state.collapsedGroups[group.id]);
+                box.dataset.groupId = group.id;
+                itemsHost.classList.toggle('hidden', collapsed);
+                fragment.querySelector('[data-role="toggle-icon"]').className = collapsed
+                    ? 'fa fa-folder w-3.5 text-gray-400'
+                    : 'fa fa-folder-open-o w-3.5 text-gray-400';
+                fragment.querySelector('[data-role="toggle"]').addEventListener('click', () => {
+                    state.collapsedGroups[group.id] = !state.collapsedGroups[group.id];
+                    renderProjects();
+                });
+                fragment.querySelector('[data-role="rename"]').addEventListener('click', () => {
+                    renameProjectGroup(group).catch((error) => setSaveStatus(error.message, 'error'));
+                });
+                fragment.querySelector('[data-role="remove"]').addEventListener('click', () => {
+                    deleteProjectGroupWithConfirm(group).catch((error) => setSaveStatus(error.message, 'error'));
+                });
+                groupProjects.forEach((project) => {
+                    itemsHost.appendChild(renderProjectItem(project));
+                });
                 projectListEl.appendChild(fragment);
             });
+
+            // 未分组区域始终展示（即使为空，作为拖出分组的默认落点）
+            const ungroupedProjects = projectsByGroup[''] || [];
+            const ungroupedFragment = ungroupedTemplate.content.cloneNode(true);
+            const ungroupedBox = ungroupedFragment.querySelector('[data-role="group-box"]');
+            ungroupedFragment.querySelector('[data-role="count"]').textContent = ungroupedProjects.length;
+            const ungroupedHost = ungroupedFragment.querySelector('[data-role="items"]');
+            ungroupedProjects.forEach((project) => {
+                ungroupedHost.appendChild(renderProjectItem(project));
+            });
+            projectListEl.appendChild(ungroupedFragment);
+
             refreshTemplateSelect();
+        }
+
+        // ===== 项目分组管理 =====
+        async function moveProjectToGroup(projectId, groupId) {
+            const project = state.projects.find((item) => item.id === projectId);
+            const currentGroup = project?.group_id || '';
+            if (currentGroup === groupId) {
+                return; // 已在目标分组，无需请求
+            }
+            setSaveStatus('正在移动项目...', 'pending');
+            try {
+                const result = await apiFetch(`/api/projects/${projectId}/move`, {
+                    method: 'POST',
+                    body: JSON.stringify({ group_id: groupId })
+                });
+                state.projects = result.projects;
+                renderProjects();
+                setSaveStatus('项目已移动', 'success');
+            } catch (error) {
+                setSaveStatus(error.message, 'error');
+            }
+        }
+
+        async function createProjectGroup(name) {
+            setSaveStatus('正在新建分组...', 'pending');
+            try {
+                const result = await apiFetch('/api/project-groups', {
+                    method: 'POST',
+                    body: JSON.stringify({ name })
+                });
+                state.projectGroups = result.groups;
+                state.projects = result.projects;
+                renderProjects();
+                setSaveStatus(`已创建分组：${name}`, 'success');
+            } catch (error) {
+                setSaveStatus(error.message, 'error');
+            }
+        }
+
+        async function renameProjectGroup(group) {
+            const name = window.prompt('修改分组名称', group.name);
+            if (name === null) {
+                return;
+            }
+            const trimmed = name.trim();
+            if (!trimmed || trimmed === group.name) {
+                return;
+            }
+            setSaveStatus('正在重命名分组...', 'pending');
+            try {
+                const result = await apiFetch(`/api/project-groups/${group.id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ name: trimmed })
+                });
+                state.projectGroups = result.groups;
+                renderProjects();
+                setSaveStatus('分组已重命名', 'success');
+            } catch (error) {
+                setSaveStatus(error.message, 'error');
+            }
+        }
+
+        async function deleteProjectGroupWithConfirm(group) {
+            const confirmed = await showConfirmModal(`确定删除分组“${group.name}”吗？分组内项目将移回“未分组”。`, { danger: true });
+            if (!confirmed) {
+                return;
+            }
+            setSaveStatus('正在删除分组...', 'pending');
+            try {
+                const result = await apiFetch(`/api/project-groups/${group.id}`, { method: 'DELETE' });
+                state.projectGroups = result.groups;
+                state.projects = result.projects;
+                delete state.collapsedGroups[group.id];
+                renderProjects();
+                setSaveStatus('分组已删除', 'success');
+            } catch (error) {
+                setSaveStatus(error.message, 'error');
+            }
         }
 
         // ===== 项目右键菜单 =====
         const contextMenuEl = document.getElementById('project-context-menu');
         let contextMenuProject = null;
 
+        function renderMoveSubmenu(project) {
+            const submenu = contextMenuEl.querySelector('[data-role="move-submenu"]');
+            const currentGroup = project?.group_id || '';
+            const entries = [
+                { id: '', name: '未分组' },
+                ...state.projectGroups.map((group) => ({ id: group.id, name: group.name }))
+            ];
+            submenu.innerHTML = entries.map((entry) => `
+                <button data-move-group="${escapeHtml(entry.id)}" class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm ${entry.id === currentGroup ? 'bg-primary/5 font-medium text-primary' : 'text-gray-700'} hover:bg-gray-100">
+                    <i class="fa ${entry.id === currentGroup ? 'fa-check-circle text-primary' : 'fa-folder-o'} w-4 ${entry.id === currentGroup ? '' : 'text-gray-400'}"></i>
+                    <span class="truncate">${escapeHtml(entry.name)}</span>
+                </button>
+            `).join('');
+        }
+
         function openProjectContextMenu(event, project) {
             contextMenuProject = project;
             contextMenuEl.querySelector('[data-role="template-label"]').textContent = project.is_template ? '取消模板' : '设为模板';
+            renderMoveSubmenu(project);
             contextMenuEl.classList.remove('hidden');
             const menuWidth = contextMenuEl.offsetWidth;
             const menuHeight = contextMenuEl.offsetHeight;
             const x = Math.min(event.clientX, window.innerWidth - menuWidth - 8);
             const y = Math.min(event.clientY, window.innerHeight - menuHeight - 8);
-            contextMenuEl.style.left = `${x}px`;
-            contextMenuEl.style.top = `${y}px`;
+            contextMenuEl.style.left = `${Math.max(8, x)}px`;
+            contextMenuEl.style.top = `${Math.max(8, y)}px`;
+            // 子菜单默认在右侧展开；右侧空间不足时改到左侧
+            const submenu = contextMenuEl.querySelector('[data-role="move-submenu"]');
+            const menuRight = Math.max(8, x) + menuWidth;
+            submenu.classList.toggle('left-full', menuRight + 176 <= window.innerWidth);
+            submenu.classList.toggle('right-full', menuRight + 176 > window.innerWidth);
+            submenu.classList.add('hidden');
         }
 
         function closeProjectContextMenu() {
             contextMenuEl.classList.add('hidden');
+            contextMenuEl.querySelector('[data-role="move-submenu"]').classList.add('hidden');
             contextMenuProject = null;
         }
 
@@ -1122,11 +1456,25 @@
         window.addEventListener('blur', closeProjectContextMenu);
 
         contextMenuEl.addEventListener('click', async (event) => {
+            // 子菜单项：移动项目到目标分组
+            const moveEl = event.target.closest('[data-move-group]');
+            if (moveEl && contextMenuProject) {
+                const groupId = moveEl.dataset.moveGroup;
+                const projectId = contextMenuProject.id;
+                closeProjectContextMenu();
+                await moveProjectToGroup(projectId, groupId);
+                return;
+            }
             const actionEl = event.target.closest('[data-menu-action]');
             if (!actionEl || !contextMenuProject) {
                 return;
             }
             const action = actionEl.dataset.menuAction;
+            // "移动至分组"：点击也展开子菜单（hover 之外的兜底）；与 mouseenter 幂等，不用 toggle 防止先 hover 后点击反被收起
+            if (action === 'move') {
+                contextMenuEl.querySelector('[data-role="move-submenu"]').classList.remove('hidden');
+                return;
+            }
             // L3修复: 按 id 从最新列表重查，避免 state.projects 被异步替换后用过期引用操作
             const targetProject = state.projects.find((item) => item.id === contextMenuProject.id) || contextMenuProject;
             closeProjectContextMenu();
@@ -1144,6 +1492,19 @@
                 }
             } else if (action === 'delete') {
                 await deleteProjectWithConfirm(targetProject);
+            }
+        });
+
+        // hover 展开"移动至分组"子菜单
+        const moveWrapper = contextMenuEl.querySelector('[data-role="move-wrapper"]');
+        moveWrapper.addEventListener('mouseenter', () => {
+            contextMenuEl.querySelector('[data-role="move-submenu"]').classList.remove('hidden');
+        });
+        moveWrapper.addEventListener('mouseleave', (event) => {
+            const submenu = contextMenuEl.querySelector('[data-role="move-submenu"]');
+            // 鼠标移到子菜单本身时不收起
+            if (!submenu.contains(event.relatedTarget)) {
+                submenu.classList.add('hidden');
             }
         });
 
@@ -2326,6 +2687,7 @@
                 const payload = await apiFetch('/api/bootstrap');
                 state.configs = payload.configs;
                 state.projects = payload.projects;
+                state.projectGroups = payload.project_groups || [];
                 state.activeProject = payload.active_project;
                 state.user = payload.user || null;
                 usageMemory.items = payload.usage_memory || [];
@@ -2968,6 +3330,58 @@
                 }
             });
         }
+        // ===== 新建分组输入行 =====
+        const groupCreateRow = document.getElementById('group-create-row');
+        const groupCreateInput = document.getElementById('group-create-input');
+
+        document.getElementById('create-group-btn').addEventListener('click', () => {
+            groupCreateRow.classList.remove('hidden');
+            groupCreateRow.classList.add('flex');
+            groupCreateInput.value = '';
+            groupCreateInput.focus();
+        });
+
+        document.getElementById('group-create-cancel').addEventListener('click', () => {
+            groupCreateRow.classList.add('hidden');
+            groupCreateRow.classList.remove('flex');
+        });
+
+        async function submitGroupCreate() {
+            const name = groupCreateInput.value.trim();
+            if (!name) {
+                groupCreateInput.focus();
+                return;
+            }
+            // 防重：Enter 提交后紧随的 blur 不再重复创建
+            if (groupCreateInput.dataset.submitting === '1') {
+                return;
+            }
+            groupCreateInput.dataset.submitting = '1';
+            groupCreateInput.value = '';
+            document.getElementById('group-create-cancel').click();
+            try {
+                await createProjectGroup(name);
+            } finally {
+                delete groupCreateInput.dataset.submitting;
+            }
+        }
+
+        groupCreateInput.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                submitGroupCreate().catch((error) => setSaveStatus(error.message, 'error'));
+            } else if (event.key === 'Escape') {
+                document.getElementById('group-create-cancel').click();
+            }
+        });
+        groupCreateInput.addEventListener('blur', () => {
+            // Enter 已提交过（submitting 标记）或无内容时只收起输入行
+            if (groupCreateInput.value.trim() && groupCreateInput.dataset.submitting !== '1') {
+                submitGroupCreate().catch(() => {});
+            } else if (!groupCreateInput.value.trim()) {
+                document.getElementById('group-create-cancel').click();
+            }
+        });
 
         breakerFilterEl.addEventListener('change', () => {
             if (!activeProject()) {

@@ -331,6 +331,18 @@ def init_db() -> None:
             """
         )
         ensure_column(conn, "projects", "is_template", "INTEGER NOT NULL DEFAULT 0")
+        ensure_column(conn, "projects", "group_id", "TEXT NOT NULL DEFAULT ''")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS project_groups (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
 
         for category, meta in CONFIG_CATEGORIES.items():
             existing_values = {
@@ -660,15 +672,40 @@ def fetch_project_list() -> list[dict[str, Any]]:
     with get_db() as conn:
         rows = conn.execute(
             """
-            SELECT id, name, description, is_template, created_at, updated_at
+            SELECT id, name, description, is_template, group_id, created_at, updated_at
             FROM projects
             ORDER BY updated_at DESC
             """
         ).fetchall()
     return [
-        {**dict(row), "is_template": bool(row["is_template"])}
+        {
+            **dict(row),
+            "is_template": bool(row["is_template"]),
+            "group_id": row["group_id"] if "group_id" in row.keys() else "",
+        }
         for row in rows
     ]
+
+
+def fetch_project_groups() -> list[dict[str, Any]]:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, name, sort_order FROM project_groups ORDER BY sort_order, created_at"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+class ProjectGroupPayload(BaseModel):
+    name: str = Field(min_length=1, max_length=50)
+
+
+def clean_group_name(raw: str) -> str:
+    # 去首尾空白；名称非空由 Pydantic 保证
+    name = raw.strip()
+    # 全空白直接拦截（正常会被 min_length 挡住，这里防御 strip 后为空的情况）
+    if not name:
+        raise HTTPException(status_code=422, detail="分组名称不能为空")
+    return name
 
 
 class BreakerConfigPayload(BaseModel):
@@ -1447,6 +1484,7 @@ async def api_bootstrap(request: Request) -> JSONResponse:
             "group_meta": GROUP_META,
             "user": user,
             "usage_memory": usage_memory,
+            "project_groups": fetch_project_groups(),
         }
     )
 
@@ -1653,6 +1691,94 @@ async def api_set_template(project_id: str, payload: dict[str, Any]) -> JSONResp
             "projects": fetch_project_list(),
         }
     )
+
+
+@app.get("/api/project-groups", response_class=JSONResponse)
+async def api_get_project_groups() -> JSONResponse:
+    return JSONResponse({"groups": fetch_project_groups(), "projects": fetch_project_list()})
+
+
+@app.post("/api/project-groups", response_class=JSONResponse)
+async def api_create_project_group(payload: ProjectGroupPayload) -> JSONResponse:
+    name = clean_group_name(payload.name)
+    group_id = uuid.uuid4().hex
+    with get_db() as conn:
+        max_sort = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS max_sort FROM project_groups"
+        ).fetchone()["max_sort"]
+        conn.execute(
+            "INSERT INTO project_groups (id, name, sort_order, created_at) VALUES (?, ?, ?, ?)",
+            (group_id, name, max_sort + 1, now_iso()),
+        )
+    return JSONResponse(
+        {
+            "ok": True,
+            "group_id": group_id,
+            "groups": fetch_project_groups(),
+            "projects": fetch_project_list(),
+        }
+    )
+
+
+@app.put("/api/project-groups/{group_id}", response_class=JSONResponse)
+async def api_update_project_group(group_id: str, payload: ProjectGroupPayload) -> JSONResponse:
+    name = clean_group_name(payload.name)
+    with get_db() as conn:
+        updated = conn.execute(
+            "UPDATE project_groups SET name = ? WHERE id = ?",
+            (name, group_id),
+        )
+    if updated.rowcount == 0:
+        raise HTTPException(status_code=404, detail="分组不存在")
+    return JSONResponse(
+        {
+            "ok": True,
+            "groups": fetch_project_groups(),
+            "projects": fetch_project_list(),
+        }
+    )
+
+
+@app.delete("/api/project-groups/{group_id}", response_class=JSONResponse)
+async def api_delete_project_group(group_id: str) -> JSONResponse:
+    with get_db() as conn:
+        deleted = conn.execute("DELETE FROM project_groups WHERE id = ?", (group_id,))
+        if deleted.rowcount > 0:
+            # 组内项目移回"未分组"，避免项目悬挂在不存在的分组上
+            conn.execute(
+                "UPDATE projects SET group_id = '' WHERE group_id = ?",
+                (group_id,),
+            )
+    if deleted.rowcount == 0:
+        raise HTTPException(status_code=404, detail="分组不存在")
+    return JSONResponse(
+        {
+            "ok": True,
+            "groups": fetch_project_groups(),
+            "projects": fetch_project_list(),
+        }
+    )
+
+
+@app.post("/api/projects/{project_id}/move", response_class=JSONResponse)
+async def api_move_project(project_id: str, payload: dict[str, Any]) -> JSONResponse:
+    # group_id 为空字符串表示移回"未分组"
+    group_id = str(payload.get("group_id") or "")[:64]
+    if group_id:
+        with get_db() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM project_groups WHERE id = ?", (group_id,)
+            ).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="目标分组不存在")
+    with get_db() as conn:
+        updated = conn.execute(
+            "UPDATE projects SET group_id = ? WHERE id = ?",
+            (group_id, project_id),
+        )
+    if updated.rowcount == 0:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    return JSONResponse({"ok": True, "projects": fetch_project_list()})
 
 
 @app.post("/api/rebalance", response_class=JSONResponse)
